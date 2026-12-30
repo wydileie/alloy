@@ -61,7 +61,7 @@ impl fmt::Debug for AwsSigner {
         f.debug_struct("AwsSigner")
             .field("key_id", &self.key_id)
             .field("chain_id", &self.chain_id)
-            .field("pubkey", &hex::encode(self.pubkey.to_sec1_bytes()))
+            .field("pubkey", &hex::encode(self.pubkey.to_sec1_point(true).as_bytes()))
             .field("address", &self.address)
             .finish()
     }
@@ -225,7 +225,7 @@ fn decode_pubkey(resp: GetPublicKeyOutput) -> Result<VerifyingKey, AwsSignerErro
 fn decode_signature(resp: SignOutput) -> Result<ecdsa::Signature, AwsSignerError> {
     let raw = resp.signature.as_ref().ok_or(AwsSignerError::SignatureNotFound)?;
     let sig = ecdsa::Signature::from_der(raw.as_ref())?;
-    Ok(sig.normalize_s().unwrap_or(sig))
+    Ok(sig.normalize_s())
 }
 
 /// Recover an rsig from a signature under a known key by trial/error.
@@ -234,7 +234,8 @@ fn sig_from_digest_bytes_trial_recovery(
     hash: &B256,
     pubkey: &VerifyingKey,
 ) -> Result<Signature, AwsSignerError> {
-    let signature = Signature::from_signature_and_parity(sig, false);
+    let signature =
+        alloy_signer::utils::signature_from_k256(sig, k256::ecdsa::RecoveryId::new(false, false));
     if check_candidate(&signature, hash, pubkey) {
         return Ok(signature);
     }
@@ -249,7 +250,10 @@ fn sig_from_digest_bytes_trial_recovery(
 
 /// Makes a trial recovery to check whether an RSig corresponds to a known `VerifyingKey`.
 fn check_candidate(signature: &Signature, hash: &B256, pubkey: &VerifyingKey) -> bool {
-    signature.recover_from_prehash(hash).map(|key| key == *pubkey).unwrap_or(false)
+    signature
+        .recover_from_prehash(hash)
+        .map(|key| key.to_sec1_bytes().as_ref() == pubkey.to_sec1_point(true).as_bytes())
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
